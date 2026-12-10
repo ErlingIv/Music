@@ -119,6 +119,8 @@
   .lyricist-card:hover { border-color: var(--accent2); box-shadow: 0 2px 8px rgba(42,92,69,0.12); }
   .lyricist-name { font-family: var(--serif); font-size: 0.95rem; font-weight: 500; color: var(--ink); line-height: 1.3; }
   .lyricist-meta { font-size: 0.78rem; color: var(--muted); margin-top: 2px; display: flex; align-items: center; gap: 0.4rem; }
+  .lyricist-card.alias-ref { border-style: dashed; border-left-style: dashed; background: transparent; }
+  .lyricist-card.alias-ref .lyricist-name { font-style: italic; }
   .work-count { font-size: 0.75rem; color: var(--accent2); }
   .female-badge { font-size: 0.68rem; background: #f0e6f0; color: #7a3a7a; border: 1px solid #d4b8d4; border-radius: 3px; padding: 1px 5px; }
 
@@ -237,8 +239,9 @@ function renderSection(sec) {
   const list        = sectionData[sec];
   const activeLetter = activeLetters[sec];
 
+  var realCount = list.filter(function(p) { return !p.is_alias_ref; }).length;
   document.getElementById('count-' + sec).textContent =
-    list.length + ' lyricist' + (list.length !== 1 ? 's' : '');
+    realCount + ' lyricist' + (realCount !== 1 ? 's' : '');
 
   // Build alpha bar
   const presentLetters = new Set(list.map(p => (p.last_name || '?')[0].toUpperCase()));
@@ -280,6 +283,12 @@ function renderSection(sec) {
 }
 
 function lyricistCard(p) {
+  if (p.is_alias_ref) {
+    return '<a class="lyricist-card alias-ref" href="composer.html?id=' + p.person_id + '&role=Lyricist' + (siteMode === 'copyright' ? '&mode=copyright' : '') + '">' +
+      '<div class="lyricist-name">' + escapeHtml(p.display_name) + '</div>' +
+      '<div class="lyricist-meta"><span>pseudonym → ' + escapeHtml(p.target_name) + '</span></div>' +
+      '</a>';
+  }
   var years  = lifespan(p.born, p.died, p.died_uncertain);
   var flag   = renderFlags(p.nationality, p.birth_country, p.birth_country_primary, p.nationality_uncertain);
   var female = p.gender === 'F' ? '<span class="female-badge">♀</span>' : '';
@@ -350,14 +359,17 @@ async function fetchLyricists() {
   for (let i = 0; i < ids.length; i += 200) {
     const chunk = ids.slice(i, i + 200).join(',');
     const r = await fetch(
-      SUPABASE_URL + '/rest/v1/person?person_id=in.(' + chunk + ')&select=person_id,first_name,last_name,born,died,died_uncertain,nationality,nationality_uncertain,birth_country,birth_country_primary,gender&order=last_name.asc',
+      SUPABASE_URL + '/rest/v1/person?person_id=in.(' + chunk + ')&select=person_id,first_name,last_name,born,died,died_uncertain,nationality,nationality_uncertain,birth_country,birth_country_primary,gender,pseudonym&order=last_name.asc',
       { headers: H }
     );
     persons = persons.concat(await r.json());
   }
 
   // 4. Attach counts and sort into sections
-  const sorter = function(a, b) { return (a.last_name || '').localeCompare(b.last_name || '', 'no'); };
+  const sorter = function(a, b) {
+    return (a.last_name || '').localeCompare(b.last_name || '', 'no') ||
+           (a.first_name || '').localeCompare(b.first_name || '', 'no');
+  };
 
   persons.forEach(function(p) {
     p.work_count = countMap[p.person_id] || 0;
@@ -374,6 +386,15 @@ async function fetchLyricists() {
   });
 
   ['no', 'nordic', 'others', 'unknown'].forEach(function(sec) {
+    // Pseudonym cross-reference cards (helpers in shared.js)
+    var refs = [];
+    sectionData[sec].forEach(function(p) {
+      pseudonymList(p.pseudonym).forEach(function(ps) {
+        var ref = pseudonymRef(ps, p);
+        if (ref) refs.push(ref);
+      });
+    });
+    sectionData[sec] = sectionData[sec].concat(refs);
     sectionData[sec].sort(sorter);
     renderSection(sec);
   });

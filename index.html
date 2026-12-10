@@ -1006,35 +1006,6 @@ async function fetchAllComposers(copyrightMode = false) {
   renderSection('unknown');
 }
 
-// ── Pseudonym cross-references ────────────────────────────────────────────────
-// person.pseudonym is free text, comma-separated ("Clarelius, Léon Lambert").
-// Exception: exactly two single-word parts is one name written "Last, First"
-// ("Linaae, Nathalie").
-function pseudonymList(raw) {
-  if (!raw) return [];
-  const parts = raw.split(/[,;]/).map(s => s.trim()).filter(Boolean);
-  if (parts.length === 2 && !/\s/.test(parts[0]) && !/\s/.test(parts[1])) return [parts[0] + ', ' + parts[1]];
-  return parts;
-}
-function pseudonymRef(ps, target) {
-  const display = ps.replace(/\(\?\)|\?/g, '').trim();
-  if (!display) return null;
-  let last, first;
-  if (display.includes(',')) {
-    [last, first] = display.split(',').map(s => s.trim());
-  } else {
-    const words = display.split(/\s+/);
-    last = words.pop(); first = words.join(' ');
-  }
-  last = last.replace(/^["'«»“”]+|["'«»“”]+$/g, '');
-  if (!last) return null;
-  return {
-    is_alias_ref: true, person_id: target.person_id, last_name: last, first_name: first || '',
-    display_name: display, is_female: target.is_female,
-    target_name: [target.first_name, target.last_name].filter(Boolean).join(' '),
-  };
-}
-
 // ── Render a section ──────────────────────────────────────────────────────────
 
 function renderSection(sec) {
