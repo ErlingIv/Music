@@ -189,6 +189,9 @@
     text-decoration: none;
     display: block;
   }
+  .composer-card.alias-ref { border-style: dashed; border-left-style: dashed; background: transparent; }
+  .composer-card.alias-ref .composer-name { font-style: italic; }
+  .alias-target { color: var(--muted); }
   .composer-card.tier-1 { border-left-color: #c8c0b0; }
   .composer-card.tier-2 { border-left-color: #c8902a; }
   .composer-card.tier-3 { border-left-color: #3a6ea8; }
@@ -945,7 +948,7 @@ async function fetchAllComposers(copyrightMode = false) {
   for (let i = 0; i < pdIdsArr.length; i += 200) {
     const chunk = pdIdsArr.slice(i, i + 200).join(',');
     const r = await fetch(
-      `${SUPABASE_URL}/rest/v1/person?person_id=in.(${chunk})&select=person_id,first_name,last_name,born,died,died_uncertain,nationality,nationality_uncertain,birth_country,birth_country_primary,gender&order=last_name.asc`,
+      `${SUPABASE_URL}/rest/v1/person?person_id=in.(${chunk})&select=person_id,first_name,last_name,born,died,died_uncertain,nationality,nationality_uncertain,birth_country,birth_country_primary,gender,pseudonym&order=last_name.asc`,
       { headers: H }
     );
     const rows = await r.json();
@@ -968,6 +971,19 @@ async function fetchAllComposers(copyrightMode = false) {
     }
   });
 
+  // Pseudonyms: add a cross-reference card per pseudonym in the same section as
+  // the real person, so e.g. "Lambert, Léon" can be found under L.
+  ['no', 'nordic', 'others', 'unknown'].forEach(sec => {
+    const refs = [];
+    localComposers[sec].forEach(p => {
+      pseudonymList(p.pseudonym).forEach(ps => {
+        const ref = pseudonymRef(ps, p);
+        if (ref) refs.push(ref);
+      });
+    });
+    localComposers[sec] = localComposers[sec].concat(refs);
+  });
+
   // Sort each section by last_name, then first_name as tiebreaker
   ['no', 'nordic', 'others', 'unknown'].forEach(sec => {
     localComposers[sec].sort((a, b) => {
@@ -988,6 +1004,35 @@ async function fetchAllComposers(copyrightMode = false) {
   renderSection('nordic');
   renderSection('others');
   renderSection('unknown');
+}
+
+// ── Pseudonym cross-references ────────────────────────────────────────────────
+// person.pseudonym is free text, comma-separated ("Clarelius, Léon Lambert").
+// Exception: exactly two single-word parts is one name written "Last, First"
+// ("Linaae, Nathalie").
+function pseudonymList(raw) {
+  if (!raw) return [];
+  const parts = raw.split(/[,;]/).map(s => s.trim()).filter(Boolean);
+  if (parts.length === 2 && !/\s/.test(parts[0]) && !/\s/.test(parts[1])) return [parts[0] + ', ' + parts[1]];
+  return parts;
+}
+function pseudonymRef(ps, target) {
+  const display = ps.replace(/\(\?\)|\?/g, '').trim();
+  if (!display) return null;
+  let last, first;
+  if (display.includes(',')) {
+    [last, first] = display.split(',').map(s => s.trim());
+  } else {
+    const words = display.split(/\s+/);
+    last = words.pop(); first = words.join(' ');
+  }
+  last = last.replace(/^["'«»“”]+|["'«»“”]+$/g, '');
+  if (!last) return null;
+  return {
+    is_alias_ref: true, person_id: target.person_id, last_name: last, first_name: first || '',
+    display_name: display, is_female: target.is_female,
+    target_name: [target.first_name, target.last_name].filter(Boolean).join(' '),
+  };
 }
 
 // ── Render a section ──────────────────────────────────────────────────────────
@@ -1028,8 +1073,9 @@ function renderSection(sec) {
   if (activeFilters[sec].female) filtered = filtered.filter(c => c.is_female);
 
   // Update count (reflects active letter + toggle filters)
+  const realCount = filtered.filter(c => !c.is_alias_ref).length;
   document.getElementById(`count-${sec}`).textContent =
-    `${filtered.length} composer${filtered.length !== 1 ? 's' : ''}`;
+    `${realCount} composer${realCount !== 1 ? 's' : ''}`;
 
   // Group by first letter
   const groups = {};
@@ -1056,6 +1102,12 @@ function renderSection(sec) {
 }
 
 function composerCard(c, sec) {
+  if (c.is_alias_ref) return `
+    <a class="composer-card alias-ref" href="${composerHref(c.person_id, '', sec)}">
+      <div class="composer-name">${escapeHtml(c.display_name)}</div>
+      <div class="composer-meta"><span class="alias-target">pseudonym → ${escapeHtml(c.target_name)}</span></div>
+    </a>
+  `;
   const years  = lifespan(c.born, c.died, c.died_uncertain);
   const flag   = c.nationality !== 'NO' ? renderFlags(c.nationality, c.birth_country, c.birth_country_primary, c.nationality_uncertain) : '';
   const female = c.is_female ? '<span class="female-badge">♀</span>' : '';
